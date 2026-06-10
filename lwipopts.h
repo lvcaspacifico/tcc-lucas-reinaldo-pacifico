@@ -31,6 +31,7 @@
 #define LWIP_CHKSUM_ALGORITHM       3
 #define DHCP_DOES_ARP_CHECK         0
 #define LWIP_DHCP_DOES_ACD_CHECK    0
+#define MEMP_NUM_SYS_TIMEOUT        16
 #define LWIP_TIMEVAL_PRIVATE        0
 
 #endif
