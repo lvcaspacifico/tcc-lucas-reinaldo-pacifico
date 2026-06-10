@@ -152,17 +152,40 @@ int main() {
         LOG("ERRO FATAL: nao conectou ao Wi-Fi, codigo=%d", wifi_r);
         return 1;
     }
-    LOG("Wi-Fi OK!");
 
-    LOG("Chamando ipaddr_aton para broker IP '%s'...", MQTT_BROKER);
+    extern struct netif *netif_default;
+    LOG("========== REDE ==========" );
+    LOG("  Pico IP  : %s", ip4addr_ntoa(netif_ip4_addr(netif_default)));
+    LOG("  Gateway  : %s", ip4addr_ntoa(netif_ip4_gw(netif_default)));
+    LOG("  Netmask  : %s", ip4addr_ntoa(netif_ip4_netmask(netif_default)));
+    LOG("  Broker   : %s:%d", MQTT_BROKER, MQTT_BROKER_PORT);
+
+    const ip4_addr_t *pico_ip  = netif_ip4_addr(netif_default);
+    const ip4_addr_t *pico_gw  = netif_ip4_gw(netif_default);
+    const ip4_addr_t *pico_nm  = netif_ip4_netmask(netif_default);
+
+    if (ip4_addr_isany_val(*pico_ip)) {
+        LOG("AVISO: Pico ainda sem IP (DHCP nao concluiu?)");
+    }
+
     ip_addr_t broker_ip;
     int ip_ok = ipaddr_aton(MQTT_BROKER, &broker_ip);
-    LOG("ipaddr_aton retornou: %d (1=OK)", ip_ok);
     if (!ip_ok) {
         LOG("ERRO FATAL: IP do broker invalido");
         return 1;
     }
-    LOG("IP broker: %s parseado OK", MQTT_BROKER);
+
+    ip4_addr_t broker4;
+    ip4_addr_copy(broker4, *ip_2_ip4(&broker_ip));
+    bool mesmo_subnet = ip4_addr_netcmp(&broker4, pico_ip, pico_nm);
+    LOG("  Broker na mesma subnet que o Pico? %s", mesmo_subnet ? "SIM" : "NAO");
+    if (!mesmo_subnet) {
+        LOG("  -> Gateway sera usado: %s", ip4addr_ntoa(pico_gw));
+        if (ip4_addr_isany_val(*pico_gw)) {
+            LOG("  AVISO: gateway e 0.0.0.0, broker pode ser inalcancavel!");
+        }
+    }
+    LOG("==========================");
 
     LOG("Chamando cyw43_arch_lwip_begin (pre mqtt_client_new)...");
     cyw43_arch_lwip_begin();
@@ -182,27 +205,34 @@ int main() {
     memset(&ci, 0, sizeof(ci));
     ci.client_id  = "pico2w_c";
     ci.keep_alive = 60;
-    LOG("Struct mqtt_connect_client_info_t preenchida: id='%s' keepalive=%d",
-        ci.client_id, ci.keep_alive);
 
-    LOG("Chamando cyw43_arch_lwip_begin (pre mqtt_client_connect)...");
+    LOG("========== MQTT CONNECT ==========");
+    LOG("  client_id : %s", ci.client_id);
+    LOG("  keep_alive: %d", ci.keep_alive);
+    LOG("  broker IP : %s", ipaddr_ntoa(&broker_ip));
+    LOG("  broker port: %d", MQTT_BROKER_PORT);
+
     cyw43_arch_lwip_begin();
-    LOG("lwip_begin OK, chamando mqtt_client_connect...");
     err_t mqtt_r = mqtt_client_connect(mqtt_client, &broker_ip, MQTT_BROKER_PORT,
                                         mqtt_connection_cb, NULL, &ci);
-    LOG("mqtt_client_connect retornou: %d (0=ERR_OK)", (int)mqtt_r);
+    LOG("  mqtt_client_connect() retornou: %d (%s)",
+        (int)mqtt_r, mqtt_r == ERR_OK ? "ERR_OK - TCP SYN enviado" :
+                     mqtt_r == ERR_RTE ? "ERR_RTE - sem rota para broker" :
+                     mqtt_r == ERR_MEM ? "ERR_MEM - sem memoria" :
+                     mqtt_r == ERR_VAL ? "ERR_VAL - argumento invalido" : "OUTRO ERRO");
     cyw43_arch_lwip_end();
-    LOG("lwip_end OK");
+    LOG("==================================");
 
     if (mqtt_r != ERR_OK) {
         LOG("ERRO FATAL: mqtt_client_connect falhou, codigo=%d", (int)mqtt_r);
         return 1;
     }
 
-    LOG("Aguardando callback de conexao MQTT (ate 10s)...");
-    for (int i = 0; i < 100 && !mqtt_conectado; i++) {
+    LOG("Aguardando TCP+MQTT handshake (ate 120s)...");
+    for (int i = 0; i < 1200 && !mqtt_conectado; i++) {
         if (i % 10 == 0) {
-            LOG("  aguardando... %d/100 (status atual: %d)", i, mqtt_last_status);
+            LOG("  [%3ds] mqtt_conectado=%d | ultimo_cb_status=%d | tcp_conectado=%d",
+                i / 10, (int)mqtt_conectado, mqtt_last_status, (int)mqtt_client_is_connected(mqtt_client));
         }
         sleep_ms(100);
     }
